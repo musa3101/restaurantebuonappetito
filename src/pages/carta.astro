@@ -371,19 +371,44 @@ const cartaSchemaJsonLd = {
     let scrollObserver = null;
 
     async function initMenu() {
-      // 1. Sincronización en vivo con base de datos
+      // 1. Renderizado instantáneo desde datos locales (Resilient-First)
+      if (window.MENU_DATA) {
+        menuData = window.MENU_DATA;
+      } else {
+        try {
+          const res = await fetch('/data/menu.json');
+          if (res.ok) menuData = await res.json();
+        } catch (e) {
+          console.warn('Error loading menu.json', e);
+        }
+      }
+
+      setupEventListeners();
+      updateUILanguage();
+      if (menuData) {
+        renderMenu();
+      }
+
+      // 2. Sincronización en segundo plano con InsForge (timeout 2.5s)
       try {
-        const { createClient } = await import('https://esm.sh/@insforge/sdk@1.5.2');
-        const liveClient = createClient({
-          baseUrl: 'https://pz3qiueg.eu-central.insforge.app',
-          anonKey: 'anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec'
-        });
-        const [catsRes, itemsRes] = await Promise.all([
-          liveClient.database.from('menu_categories').select().order('display_order', { ascending: true }),
-          liveClient.database.from('menu_items').select().order('display_order', { ascending: true })
+        const syncWithTimeout = Promise.race([
+          (async () => {
+            const { createClient } = await import('https://esm.sh/@insforge/sdk@1.5.2');
+            const liveClient = createClient({
+              baseUrl: 'https://pz3qiueg.eu-central.insforge.app',
+              anonKey: 'anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec'
+            });
+            return Promise.all([
+              liveClient.database.from('menu_categories').select().order('display_order', { ascending: true }),
+              liveClient.database.from('menu_items').select().order('display_order', { ascending: true })
+            ]);
+          })(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('InsForge timeout')), 2500))
         ]);
 
-        if (catsRes.data && itemsRes.data && catsRes.data.length && itemsRes.data.length) {
+        const [catsRes, itemsRes] = await syncWithTimeout;
+
+        if (catsRes?.data?.length && itemsRes?.data?.length) {
           menuData = {
             restaurant: "Buon Appetito",
             categories: catsRes.data.map(c => ({
@@ -405,28 +430,11 @@ const cartaSchemaJsonLd = {
               de: { title: i.title_de || i.title_es, description: i.description_de || i.description_es }
             }))
           };
+          renderMenu();
         }
       } catch (e) {
-        console.warn('Fallback a datos locales de carta:', e);
+        console.warn('InsForge no disponible, manteniendo carta local:', e);
       }
-
-      // 2. Fallback local si no hay conexión o falla la red
-      if (!menuData) {
-        if (window.MENU_DATA) {
-          menuData = window.MENU_DATA;
-        } else {
-          try {
-            const res = await fetch('/data/menu.json');
-            if (res.ok) menuData = await res.json();
-          } catch (e) {
-            console.warn('Error loading menu.json', e);
-          }
-        }
-      }
-
-      setupEventListeners();
-      updateUILanguage();
-      renderMenu();
     }
 
     function goBackToMenu() {
