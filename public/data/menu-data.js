@@ -75,7 +75,7 @@ window.MENU_DATA = {
       "id": "entrantes-01",
       "num": 1,
       "category": "entrantes",
-      "price": 7.5,
+      "price": 8.0,
       "es": {
         "title": "Bruschetta de Pan Tostado",
         "description": "Con tomate y albahaca",

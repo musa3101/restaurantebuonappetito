@@ -377,6 +377,75 @@ const vinosSchemaJsonLd = {
       // 5. Renderizado Inicial
       updateUIText();
       renderWineList();
+
+      // 6. Sincronización en segundo plano con Supabase PostgREST (timeout 2.5s)
+      if (vinosData && Array.isArray(vinosData.sections)) {
+        const SUPABASE_URL = 'https://mxnwvpjmeicrmzaxhbfe.supabase.co';
+        const SUPABASE_KEY = 'sb_publishable_fMhCXV_UU76GzT9_KtCU9g_pc8dMWTT';
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        try {
+          const res = await fetch(
+            `${SUPABASE_URL}/rest/v1/menu_items?category_id=eq.vinos&select=id,item_code,price,is_available`,
+            {
+              headers: {
+                apikey: SUPABASE_KEY,
+                Authorization: 'Bearer ' + SUPABASE_KEY,
+                'Accept-Profile': 'app'
+              },
+              signal: controller.signal
+            }
+          );
+          clearTimeout(timeoutId);
+
+          if (res.ok) {
+            const rows = await res.json();
+            if (Array.isArray(rows) && rows.length) {
+              const liveMap = new Map();
+              rows.forEach(row => {
+                if (row.id) {
+                  liveMap.set(row.id, row);
+                  liveMap.set(String(row.id).replace(/^vino[-_]/, ''), row);
+                }
+                if (row.item_code) {
+                  liveMap.set(row.item_code, row);
+                }
+              });
+
+              const syncItems = items => items.reduce((acc, item) => {
+                const live = liveMap.get(item.id) || (item.item_code ? liveMap.get(item.item_code) : undefined);
+                if (live) {
+                  if (live.is_available === false) return acc;
+                  const parsedPrice = parseFloat(live.price);
+                  if (!Number.isNaN(parsedPrice)) {
+                    item.price = parsedPrice;
+                  }
+                }
+                acc.push(item);
+                return acc;
+              }, []);
+
+              vinosData.sections.forEach(sec => {
+                if (Array.isArray(sec.items)) {
+                  sec.items = syncItems(sec.items);
+                }
+                if (Array.isArray(sec.subsections)) {
+                  sec.subsections.forEach(sub => {
+                    if (Array.isArray(sub.items)) {
+                      sub.items = syncItems(sub.items);
+                    }
+                  });
+                }
+              });
+
+              renderWineList();
+            }
+          }
+        } catch (e) {
+          clearTimeout(timeoutId);
+          console.warn('Supabase no disponible para vinos, manteniendo carta local:', e);
+        }
+      }
     }
 
     function setupCategoryNav() {

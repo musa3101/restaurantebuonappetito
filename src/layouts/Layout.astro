@@ -526,5 +526,47 @@ const schemaJsonLd = {
       }
       document.addEventListener('astro:page-load', initI18n);
     </script>
+
+    <!-- Tracking anónimo de clics en enlaces de reserva (Bavoli -> Supabase web.reservation_clicks) -->
+    <script is:inline>
+      (function() {
+        document.addEventListener('click', function(e) {
+          try {
+            var target = e.target;
+            if (!target || typeof target.closest !== 'function') return;
+            var link = target.closest('a[href*="bavoli.com"]');
+            if (!link) return;
+
+            var sectionEl = link.closest('section[id], header, footer, nav, [id]');
+            var source_section = link.getAttribute('data-source-section')
+              || (sectionEl && (sectionEl.id || sectionEl.tagName.toLowerCase()))
+              || 'unknown';
+            var language = document.documentElement.lang || 'es';
+            var device_type = window.innerWidth <= 768 ? 'mobile' : 'desktop';
+            var page_path = window.location.pathname || '/';
+            var target_url = link.href || '';
+
+            fetch('https://mxnwvpjmeicrmzaxhbfe.supabase.co/rest/v1/reservation_clicks', {
+              method: 'POST',
+              headers: {
+                'apikey': 'sb_publishable_fMhCXV_UU76GzT9_KtCU9g_pc8dMWTT',
+                'Authorization': 'Bearer sb_publishable_fMhCXV_UU76GzT9_KtCU9g_pc8dMWTT',
+                'Content-Profile': 'web',
+                'Content-Type': 'application/json',
+                'Prefer': 'return=minimal'
+              },
+              body: JSON.stringify([{
+                source_section: source_section,
+                language: language,
+                device_type: device_type,
+                page_path: page_path,
+                target_url: target_url
+              }]),
+              keepalive: true
+            }).catch(function() {});
+          } catch (err) {}
+        });
+      })();
+    </script>
   </body>
 </html>

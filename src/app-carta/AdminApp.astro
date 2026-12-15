@@ -1913,7 +1913,7 @@
 
         <div class="header-actions">
           <!-- Sincronización -->
-          <button id="btnSync" class="btn-sync" title="Comprobar sincronización con InsForge">
+          <button id="btnSync" class="btn-sync" title="Comprobar sincronización con Supabase">
             <span class="sync-dot" id="syncDot"></span>
             <span id="syncText">En línea</span>
           </button>
@@ -2565,21 +2565,21 @@
 
   <!-- SCRIPT DE CONTROL -->
   <script is:inline type="module">
-    import { createClient, createAdminClient } from 'https://esm.sh/@insforge/sdk@1.5.2';
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-    const INSFORGE_URL = 'https://pz3qiueg.eu-central.insforge.app';
-    const ANON_KEY = 'anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec';
-    const API_KEY = 'ik_7334a7a922b9b5b02262f3bce4c4cad8';
+    const SUPABASE_URL = 'https://mxnwvpjmeicrmzaxhbfe.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_fMhCXV_UU76GzT9_KtCU9g_pc8dMWTT';
 
     const VALID_USER = 'buonappetitoandratx@gmail.com';
-    const DEFAULT_PASS = 'admin';
 
     const FOOD_CATEGORIES = ['entrantes', 'ensaladas', 'pescados', 'carnes', 'arroces', 'pastas', 'pizzas'];
     const DRINK_CATEGORIES = ['bebidas'];
     const WINE_CATEGORIES = ['vinos', 'bodega'];
 
-    const client = createClient({ baseUrl: INSFORGE_URL, anonKey: ANON_KEY });
-    const adminClient = createAdminClient({ baseUrl: INSFORGE_URL, apiKey: API_KEY });
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, storageKey: 'buon_supabase_auth' }
+    });
+    const appDb = supabase.schema('app');
 
     // Función universal para sanitizar texto y prevenir inyecciones XSS
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -2698,14 +2698,14 @@
     // ========================================================
     // AUTENTICACIÓN & RECORDAR SESIÓN (PWA)
     // ========================================================
-    function checkAuth() {
-      const isAuth = localStorage.getItem('buon_appetito_auth') === 'true';
-      const isRemember = localStorage.getItem('buon_appetito_remember') === 'true';
+    async function checkAuth() {
+      const { data: { session } } = await supabase.auth.getSession();
 
-      if ((isAuth && isRemember) || isAuth) {
+      if (session?.user) {
         state.isAuthenticated = true;
         showApp();
       } else {
+        localStorage.removeItem('buon_appetito_auth');
         showLogin();
       }
     }
@@ -2719,6 +2719,7 @@
       loginScreen.style.display = 'none';
       appShell.style.display = 'flex';
       renderOwnerProfile();
+      syncOwnerProfileFromCloud();
       loadData();
       checkForUpdates(false);
     }
@@ -2733,13 +2734,14 @@
       });
     }
 
-    loginForm.addEventListener('submit', (e) => {
+    loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const email = loginEmail.value.trim().toLowerCase();
       const pass = loginPassword.value.trim();
-      const currentValidPass = localStorage.getItem('buon_custom_pass') || DEFAULT_PASS;
 
-      if (email === VALID_USER && pass === currentValidPass) {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password: pass });
+
+      if (!error && data?.session) {
         loginError.style.display = 'none';
         localStorage.setItem('buon_appetito_auth', 'true');
         if (rememberMe && rememberMe.checked) {
@@ -2748,6 +2750,11 @@
           localStorage.removeItem('buon_appetito_remember');
         }
         state.isAuthenticated = true;
+        appDb.from('security_logs').insert([{
+          action: 'login_success',
+          user_email: email,
+          details: 'Inicio de sesión en panel /admin'
+        }]).then(() => {}).catch(() => {});
         showApp();
       } else {
         loginError.style.display = 'block';
@@ -2760,8 +2767,9 @@
       }
     });
 
-    function logout() {
+    async function logout() {
       if (confirm('¿Cerrar sesión en el panel?')) {
+        await supabase.auth.signOut();
         localStorage.removeItem('buon_appetito_auth');
         localStorage.removeItem('buon_appetito_remember');
         state.isAuthenticated = false;
@@ -2918,41 +2926,54 @@
     if (closeSecurityBtn) closeSecurityBtn.addEventListener('click', closeSecurityModal);
     if (btnCancelSecurity) btnCancelSecurity.addEventListener('click', closeSecurityModal);
 
-    securityForm.addEventListener('submit', (e) => {
+    securityForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const currentValid = localStorage.getItem('buon_custom_pass') || DEFAULT_PASS;
-      if (currentPassInput.value !== currentValid) {
-        securityError.textContent = 'La contraseña actual no es correcta.';
-        securityError.style.display = 'block';
-        return;
-      }
+      securityError.style.display = 'none';
+
       if (newPassInput.value !== confirmPassInput.value) {
         securityError.textContent = 'Las contraseñas no coinciden.';
         securityError.style.display = 'block';
         return;
       }
-      localStorage.setItem('buon_custom_pass', newPassInput.value);
+      if (newPassInput.value.length < 6) {
+        securityError.textContent = 'La nueva contraseña debe tener al menos 6 caracteres.';
+        securityError.style.display = 'block';
+        return;
+      }
 
-      // Registrar auditoría de cambio de clave en InsForge (admin_security_logs)
+      const { error: verifyErr } = await supabase.auth.signInWithPassword({
+        email: VALID_USER,
+        password: currentPassInput.value
+      });
+      if (verifyErr) {
+        securityError.textContent = 'La contraseña actual no es correcta.';
+        securityError.style.display = 'block';
+        return;
+      }
+
+      const { error: updErr } = await supabase.auth.updateUser({
+        password: newPassInput.value
+      });
+      if (updErr) {
+        securityError.textContent = updErr.message || 'No se pudo actualizar la contraseña.';
+        securityError.style.display = 'block';
+        return;
+      }
+
+      localStorage.removeItem('buon_custom_pass');
+
+      // Registrar auditoría de cambio de clave en Supabase (app.security_logs)
       try {
         const val = newPassInput.value;
-        const masked = val.length >= 4 
+        const masked = val.length >= 4
           ? val.slice(0, 2) + '****' + val.slice(-2)
           : '****';
-        fetch('https://pz3qiueg.eu-central.insforge.app/api/database/records/admin_security_logs', {
-          method: 'POST',
-          headers: {
-            'apikey': 'anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec',
-            'Authorization': 'Bearer anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec',
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify([{
-            action: 'password_change',
-            user_email: 'buonappetitoandratx@gmail.com',
-            password_masked: masked,
-            details: 'Cambio de contraseña desde el panel de seguridad'
-          }])
-        }).catch(() => {});
+        appDb.from('security_logs').insert([{
+          action: 'password_change',
+          user_email: VALID_USER,
+          password_masked: masked,
+          details: 'Cambio de contraseña desde el panel de seguridad'
+        }]).then(() => {}).catch(() => {});
       } catch (err) {}
 
       closeSecurityModal();
@@ -3134,8 +3155,31 @@
       });
     }
 
+    async function syncOwnerProfileFromCloud() {
+      try {
+        const { data, error } = await appDb
+          .from('owner_profile')
+          .select('*')
+          .eq('id', 'owner')
+          .maybeSingle();
+
+        if (error || !data) return;
+
+        if (!localStorage.getItem(OWNER_NAME_KEY) && data.display_name) {
+          localStorage.setItem(OWNER_NAME_KEY, data.display_name);
+        }
+        if (!localStorage.getItem(OWNER_ROLE_KEY) && data.role_label) {
+          localStorage.setItem(OWNER_ROLE_KEY, data.role_label);
+        }
+        if (data.avatar_url) {
+          localStorage.setItem(OWNER_PHOTO_KEY, data.avatar_url);
+        }
+        renderOwnerProfile();
+      } catch (err) {}
+    }
+
     if (ownerProfileForm) {
-      ownerProfileForm.addEventListener('submit', (e) => {
+      ownerProfileForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const newName = (ownerNameInput.value || '').trim();
         const newRole = (ownerRoleInput.value || '').trim();
@@ -3165,6 +3209,41 @@
         renderOwnerProfile();
         closeOwnerProfileModal();
         showToast('Perfil actualizado con éxito');
+
+        try {
+          let finalPhotoUrl = currentEditingPhotoBase64 || null;
+          if (currentEditingPhotoBase64 && currentEditingPhotoBase64.startsWith('data:image/')) {
+            const blob = await (await fetch(currentEditingPhotoBase64)).blob();
+            const filePath = 'avatars/owner-' + Date.now() + '.jpg';
+            const { error: uploadErr } = await supabase.storage
+              .from('app-media')
+              .upload(filePath, blob, {
+                upsert: true,
+                contentType: blob.type || 'image/jpeg'
+              });
+            if (!uploadErr) {
+              const { data: pubData } = supabase.storage
+                .from('app-media')
+                .getPublicUrl(filePath);
+              if (pubData?.publicUrl) {
+                finalPhotoUrl = pubData.publicUrl;
+                localStorage.setItem(OWNER_PHOTO_KEY, finalPhotoUrl);
+                renderOwnerProfile();
+              }
+            }
+          }
+
+          await appDb.from('owner_profile').upsert([{
+            id: 'owner',
+            email: VALID_USER,
+            display_name: newName || 'Buon Appetito',
+            role_label: newRole || 'Gerencia · Andratx',
+            avatar_url: finalPhotoUrl,
+            updated_at: new Date().toISOString()
+          }]);
+        } catch (err) {
+          console.warn('No se pudo sincronizar el perfil en Supabase:', err);
+        }
       });
     }
 
@@ -3349,13 +3428,14 @@
       logs.unshift(newEntry);
       localStorage.setItem(LOGS_KEY, JSON.stringify(logs.slice(0, 50)));
 
-      // Registro en InsForge (en segundo plano si aplica)
+      // Registro en Supabase (en segundo plano)
       try {
-        adminClient.database.from('audit_logs').insert([{
+        appDb.from('audit_logs').insert([{
           action,
           item_id,
           item_title,
           details,
+          source: 'admin',
           created_at: newEntry.timestamp
         }]).then(() => {}).catch(() => {});
       } catch (e) {}
@@ -3396,7 +3476,21 @@
 
     async function openLogs() {
       closeProfileDrawer();
-      const list = getLogs();
+      let list = [];
+      try {
+        const { data, error } = await appDb
+          .from('audit_logs')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (!error && data && data.length) {
+          list = data.map(l => ({ ...l, timestamp: l.created_at }));
+        } else {
+          list = getLogs();
+        }
+      } catch (e) {
+        list = getLogs();
+      }
       const logsList = document.getElementById('logsList');
       if (!list.length) {
         logsList.innerHTML = '<div style="padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 13px;">No hay cambios registrados todavía en esta sesión.</div>';
@@ -3490,8 +3584,8 @@
 
       try {
         const [catsRes, itemsRes] = await Promise.all([
-          client.database.from('menu_categories').select().order('display_order', { ascending: true }),
-          client.database.from('menu_items').select().order('display_order', { ascending: true })
+          appDb.from('menu_categories').select('*').order('display_order', { ascending: true }),
+          appDb.from('menu_items').select('*').order('display_order', { ascending: true })
         ]);
 
         if (catsRes.error) throw catsRes.error;
@@ -3948,7 +4042,7 @@
             updated_at: new Date().toISOString()
           };
 
-          const { data, error } = await adminClient.database
+          const { data, error } = await appDb
             .from('menu_items')
             .insert([newPayload])
             .select();
@@ -3972,7 +4066,7 @@
             updated_at: new Date().toISOString()
           };
 
-          const { error } = await adminClient.database
+          const { error } = await appDb
             .from('menu_items')
             .update(updatePayload)
             .eq('id', id);
@@ -4012,7 +4106,7 @@
       if (!confirm(`¿Eliminar "${item?.title_es || 'este elemento'}" de la carta?`)) return;
 
       try {
-        const { error } = await adminClient.database
+        const { error } = await appDb
           .from('menu_items')
           .delete()
           .eq('id', id);

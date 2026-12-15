@@ -4,6 +4,7 @@ import * as React from "react";
 import { Alert, AlertContent, AlertTitle, AlertDescription } from "./alert";
 import { Button } from "./button";
 import { X } from "lucide-react";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "../../lib/supabase";
 
 const COOKIE_STORAGE_KEY = "buon_appetito_cookie_consent";
 
@@ -54,7 +55,7 @@ function saveConsent(value: "accepted" | "declined") {
   } catch (e) {}
 }
 
-function recordConsentInInsForge(decision: "accepted" | "declined", language: string) {
+function recordConsentInSupabase(decision: "accepted" | "declined", language: string) {
   try {
     const isMobile = typeof window !== "undefined" && window.innerWidth <= 768;
     const pagePath = typeof window !== "undefined" ? window.location.pathname : "/";
@@ -65,12 +66,14 @@ function recordConsentInInsForge(decision: "accepted" | "declined", language: st
       page_path: pagePath
     }]);
 
-    fetch("https://pz3qiueg.eu-central.insforge.app/api/database/records/web_cookie_consents", {
+    fetch(`${SUPABASE_URL}/rest/v1/cookie_consents`, {
       method: "POST",
       headers: {
-        "apikey": "anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec",
-        "Authorization": "Bearer anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec",
-        "Content-Type": "application/json"
+        "apikey": SUPABASE_PUBLISHABLE_KEY,
+        "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+        "Content-Profile": "web",
+        "Content-Type": "application/json",
+        "Prefer": "return=minimal"
       },
       body: payload,
       keepalive: true
@@ -186,8 +189,8 @@ export function AlertCookieNotice() {
     saveConsent("accepted");
     setIsVisible(false);
 
-    // Enviar consentimiento anónimo a InsForge
-    recordConsentInInsForge("accepted", lang);
+    // Enviar consentimiento anónimo a Supabase
+    recordConsentInSupabase("accepted", lang);
 
     // Activar Microsoft Clarity si está disponible
     if (typeof (window as any).clarity === "function") {
@@ -202,8 +205,8 @@ export function AlertCookieNotice() {
     saveConsent("declined");
     setIsVisible(false);
 
-    // Enviar consentimiento anónimo a InsForge
-    recordConsentInInsForge("declined", lang);
+    // Enviar consentimiento anónimo a Supabase
+    recordConsentInSupabase("declined", lang);
   };
 
   if (!isVisible) return null;

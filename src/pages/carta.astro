@@ -389,51 +389,60 @@ const cartaSchemaJsonLd = {
         renderMenu();
       }
 
-      // 2. Sincronización en segundo plano con InsForge (timeout 2.5s)
+      // 2. Sincronización en segundo plano con Supabase PostgREST (timeout 2.5s)
+      const SUPABASE_URL = 'https://mxnwvpjmeicrmzaxhbfe.supabase.co';
+      const SUPABASE_KEY = 'sb_publishable_fMhCXV_UU76GzT9_KtCU9g_pc8dMWTT';
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
       try {
-        const syncWithTimeout = Promise.race([
-          (async () => {
-            const { createClient } = await import('https://esm.sh/@insforge/sdk@1.5.2');
-            const liveClient = createClient({
-              baseUrl: 'https://pz3qiueg.eu-central.insforge.app',
-              anonKey: 'anon_64c904f7d36d64a81882dd8b41b193c03240d144f6de6a656b1d85ba0683ccec'
-            });
-            return Promise.all([
-              liveClient.database.from('menu_categories').select().order('display_order', { ascending: true }),
-              liveClient.database.from('menu_items').select().order('display_order', { ascending: true })
-            ]);
-          })(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('InsForge timeout')), 2500))
+        const headers = {
+          apikey: SUPABASE_KEY,
+          Authorization: 'Bearer ' + SUPABASE_KEY,
+          'Accept-Profile': 'app'
+        };
+        const [catsRes, itemsRes] = await Promise.all([
+          fetch(`${SUPABASE_URL}/rest/v1/menu_categories?is_active=eq.true&select=*&order=display_order.asc`, {
+            headers,
+            signal: controller.signal
+          }),
+          fetch(`${SUPABASE_URL}/rest/v1/menu_items?select=*&order=display_order.asc`, {
+            headers,
+            signal: controller.signal
+          })
         ]);
+        clearTimeout(timeoutId);
 
-        const [catsRes, itemsRes] = await syncWithTimeout;
-
-        if (catsRes?.data?.length && itemsRes?.data?.length) {
-          menuData = {
-            restaurant: "Buon Appetito",
-            categories: catsRes.data.map(c => ({
-              id: c.id,
-              order: c.display_order,
-              es: c.name_es,
-              en: c.name_en || c.name_es,
-              de: c.name_de || c.name_es,
-              icon: c.icon || 'restaurant'
-            })),
-            items: itemsRes.data.map(i => ({
-              id: i.item_code || i.id,
-              num: i.display_order,
-              category: i.category_id,
-              price: parseFloat(i.price),
-              is_available: i.is_available,
-              es: { title: i.title_es, description: i.description_es },
-              en: { title: i.title_en || i.title_es, description: i.description_en || i.description_es },
-              de: { title: i.title_de || i.title_es, description: i.description_de || i.description_es }
-            }))
-          };
-          renderMenu();
+        if (catsRes.ok && itemsRes.ok) {
+          const [cats, items] = await Promise.all([catsRes.json(), itemsRes.json()]);
+          if (Array.isArray(cats) && Array.isArray(items) && cats.length && items.length) {
+            menuData = {
+              restaurant: "Buon Appetito",
+              categories: cats.map(c => ({
+                id: c.id,
+                order: c.display_order,
+                es: c.name_es,
+                en: c.name_en || c.name_es,
+                de: c.name_de || c.name_es,
+                icon: c.icon || 'restaurant'
+              })),
+              items: items.map(i => ({
+                id: i.item_code || i.id,
+                num: i.display_order,
+                category: i.category_id,
+                price: parseFloat(i.price),
+                is_available: i.is_available,
+                es: { title: i.title_es, description: i.description_es },
+                en: { title: i.title_en || i.title_es, description: i.description_en || i.description_es },
+                de: { title: i.title_de || i.title_es, description: i.description_de || i.description_es }
+              }))
+            };
+            updateUILanguage();
+            renderMenu();
+          }
         }
       } catch (e) {
-        console.warn('InsForge no disponible, manteniendo carta local:', e);
+        clearTimeout(timeoutId);
+        console.warn('Supabase no disponible, manteniendo carta local:', e);
       }
     }
 
